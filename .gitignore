@@ -1,0 +1,47 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local databases and conversation data
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated vector indexes
+chroma_db/
+
+# Local user documents and generated data
+data/pdfs/*
+data/uploads/
+data/processed/
+
+# Logs and local runtime files
+*.log
+.streamlit/
+
+# Build and distribution artifacts
+build/
+dist/
+*.egg-info/
+
+# IDE and operating-system files
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
