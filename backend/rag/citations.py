@@ -12,7 +12,7 @@ def format_sources(docs: List[Document], max_snippet: int = 220) -> List[Dict[st
 
     for d in docs:
         src = d.metadata.get("source", "?")
-        page = d.metadata.get("page", "?")
+        page = d.metadata.get("page")  # None pour .txt/.md/.docx
         chunk_id = d.metadata.get("chunk_id", "?")
 
         key = (src, page, chunk_id)

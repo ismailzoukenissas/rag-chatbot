@@ -1,12 +1,13 @@
+"""Mémoire des conversations (messages + résumés) dans SQLite."""
 import sqlite3
 from datetime import datetime
 from typing import List, Dict, Optional
-from backend.rag.memory_db import SessionLocal, Message, init_db
-DB_PATH = "conversations.db"
+
+from backend.config import settings
 
 
 def _connect():
-    return sqlite3.connect(DB_PATH)
+    return sqlite3.connect(settings.CONVERSATIONS_DB)
 
 
 def init_db():
@@ -58,6 +59,14 @@ def get_recent_messages(session_id: str, limit: int = 6) -> List[Dict]:
     return [{"role": r, "content": c} for (r, c) in rows]
 
 
+def count_messages(session_id: str) -> int:
+    init_db()
+    with _connect() as con:
+        return con.execute(
+            "SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)
+        ).fetchone()[0]
+
+
 def get_summary(session_id: str) -> Optional[str]:
     init_db()
     with _connect() as con:
@@ -83,26 +92,3 @@ def set_summary(session_id: str, summary: str):
             (session_id, summary, datetime.utcnow().isoformat()),
         )
         con.commit()
-init_db()
-
-def add_message(session_id: str, role: str, content: str):
-    db = SessionLocal()
-    try:
-        db.add(Message(session_id=session_id, role=role, content=content))
-        db.commit()
-    finally:
-        db.close()
-
-def get_last_messages(session_id: str, limit: int = 6):
-    db = SessionLocal()
-    try:
-        msgs = (
-            db.query(Message)
-            .filter(Message.session_id == session_id)
-            .order_by(Message.id.desc())
-            .limit(limit)
-            .all()
-        )
-        return list(reversed([{"role": m.role, "content": m.content} for m in msgs]))
-    finally:
-        db.close()

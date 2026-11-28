@@ -1,5 +1,8 @@
-import streamlit as st
+import itertools
+import json
+
 import requests
+import streamlit as st
 
 API_URL = "http://127.0.0.1:8000"
 
@@ -13,6 +16,30 @@ if "session_id" not in st.session_state:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+with st.sidebar:
+    st.header("⚙️ Recherche")
+    mode = st.radio(
+        "Représentation utilisée",
+        options=["vector", "graph", "hybrid"],
+        format_func={"vector": "🧮 Vecteurs (ChromaDB)", "graph": "🕸️ Graphe (NetworkX)", "hybrid": "🔀 Hybride"}.get,
+        help="Le mode graphe nécessite une ingestion avec --graph.",
+    )
+
+
+def show_details(meta: dict) -> None:
+    if meta.get("facts"):
+        with st.expander("🕸️ Faits du graphe"):
+            st.caption("Entités : " + ", ".join(meta.get("entities", [])))
+            for f in meta["facts"]:
+                st.markdown(f"- {f}")
+
+    with st.expander("📚 Sources"):
+        for s in meta.get("sources", []):
+            page = f" (page {s['page']})" if s.get("page") is not None else ""
+            st.markdown(f"- **{s['source']}**{page} — chunk `{s['chunk_id']}`")
+            st.write(s["snippet"][:400] + "…")
+
+
 # Afficher l'historique
 for m in st.session_state.messages:
     with st.chat_message(m["role"]):
@@ -21,32 +48,50 @@ for m in st.session_state.messages:
 prompt = st.chat_input("Écris ta question...")
 
 if prompt:
-    # afficher le message user
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    # appeler l'API
-    payload = {"message": prompt, "session_id": st.session_state.session_id}
+    payload = {"message": prompt, "session_id": st.session_state.session_id, "mode": mode}
+    meta: dict = {}
+    result: dict = {}
+
+    def tokens():
+        """Lit le flux NDJSON de l'API et renvoie le texte au fur et à mesure."""
+        with requests.post(f"{API_URL}/chat/stream", json=payload, stream=True, timeout=600) as r:
+            if not r.ok:
+                result["error"] = r.json().get("detail", r.text)
+                return
+            for line in r.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+                event = json.loads(line)
+                if event["type"] == "meta":
+                    meta.update(event)
+                elif event["type"] == "token":
+                    yield event["text"]
+                elif event["type"] == "done":
+                    result["latency_ms"] = event["latency_ms"]
+                elif event["type"] == "error":
+                    result["error"] = event["detail"]
 
     with st.chat_message("assistant"):
-        with st.spinner("Réflexion..."):
-            r = requests.post(f"{API_URL}/chat", json=payload, timeout=300)
-            r.raise_for_status()
-            data = r.json()
+        try:
+            with st.spinner("Recherche dans les documents..."):
+                stream = tokens()
+                first = next(stream, "")  # attend le 1er mot : recherche + début de la génération
+            answer = st.write_stream(itertools.chain([first], stream)) if first else ""
+        except requests.ConnectionError:
+            st.error("Impossible de contacter l'API. Est-elle lancée sur le port 8000 ?")
+            st.stop()
 
-        st.session_state.session_id = data["session_id"]
-        answer = data["answer"]
-        sources = data["sources"]
-        latency = data["latency_ms"]
+        if result.get("error"):
+            st.error(result["error"])
+            st.stop()
 
-        st.markdown(answer)
-        st.caption(f"⏱️ {latency} ms")
-
-        # afficher sources
-        with st.expander("📚 Sources"):
-            for s in sources:
-                st.markdown(f"- **{s['source']}** (page {s['page']}) — chunk `{s['chunk_id']}`")
-                st.write(s["snippet"][:400] + "…")
+        st.session_state.session_id = meta.get("session_id", st.session_state.session_id)
+        if "latency_ms" in result:
+            st.caption(f"⏱️ {result['latency_ms']} ms · mode {meta.get('mode')}")
+        show_details(meta)
 
     st.session_state.messages.append({"role": "assistant", "content": answer})

@@ -4,7 +4,7 @@ from typing import List
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from backend.app.config import settings
+from backend.config import settings
 
 
 def _make_chunk_id(source: str, page: int, content: str) -> str:

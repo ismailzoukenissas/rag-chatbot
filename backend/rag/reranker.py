@@ -1,10 +1,11 @@
+"""Reranking optionnel : le LLM choisit les extraits les plus pertinents."""
 import re
 from typing import List
 
 from langchain_core.documents import Document
-from langchain_ollama import ChatOllama
 
-from backend.app.config import settings
+from backend.llm.client import complete
+from backend.llm.prompts import RERANK_PROMPT
 
 
 def _format_candidates(docs: List[Document]) -> str:
@@ -22,47 +23,25 @@ def _format_candidates(docs: List[Document]) -> str:
 def rerank(query: str, docs: List[Document], top_n: int = 4) -> List[Document]:
     if not docs:
         return []
-
     top_n = min(top_n, len(docs))
 
-    llm = ChatOllama(
-        model=settings.CHAT_MODEL,
-        temperature=0.0
+    out = complete(
+        RERANK_PROMPT.format(top_n=top_n, query=query, candidates=_format_candidates(docs)),
+        temperature=0.0,
     )
 
-    candidates = _format_candidates(docs)
-
-    prompt = f"""
-Tu es un reranker. Tu dois choisir les {top_n} meilleurs extraits qui aident à répondre à la QUESTION.
-Retourne uniquement une liste d'indices, séparés par des virgules. Exemple: 2,5,7,9
-
-QUESTION: {query}
-
-EXTRAITS:
-{candidates}
-
-INDICES:
-""".strip()
-
-    response = llm.invoke(prompt)
-    out = response.content.strip()
-
-    nums = [int(x) for x in re.findall(r"\d+", out)]
-
-    seen = set()
-    picked = []
-    for n in nums:
-        if 1 <= n <= len(docs) and n not in seen:
-            seen.add(n)
+    picked: List[int] = []
+    for n in (int(x) for x in re.findall(r"\d+", out)):
+        if 1 <= n <= len(docs) and n not in picked:
             picked.append(n)
         if len(picked) >= top_n:
             break
 
-    if len(picked) < top_n:
-        for i in range(1, len(docs) + 1):
-            if i not in seen:
-                picked.append(i)
-            if len(picked) >= top_n:
-                break
+    # compléter avec l'ordre d'origine si le LLM a renvoyé trop peu d'indices
+    for i in range(1, len(docs) + 1):
+        if len(picked) >= top_n:
+            break
+        if i not in picked:
+            picked.append(i)
 
     return [docs[i - 1] for i in picked]

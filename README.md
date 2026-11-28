@@ -1,94 +1,107 @@
 # RAG Chatbot
 
 Chatbot documentaire basé sur une architecture **RAG (Retrieval-Augmented
-Generation)**. L'application charge des documents, les découpe en morceaux,
-crée des embeddings, les indexe dans ChromaDB, puis utilise Ollama et
-`llama3.1` pour générer des réponses fondées sur les documents retrouvés.
+Generation)**. Les documents sont ingérés, stockés, puis représentés de deux
+façons : par des **vecteurs** (ChromaDB) et par un **graphe de connaissances**
+(NetworkX). Une question est traitée par une recherche vectorielle, une
+recherche dans le graphe, ou les deux, puis Ollama (`llama3.1`) génère une
+réponse fondée sur les éléments retrouvés.
 
 Le projet possède :
 
 - une interface utilisateur Streamlit ;
 - une API REST FastAPI ;
-- une recherche sémantique avec ChromaDB ;
-- des embeddings avec `nomic-embed-text` ;
-- une génération locale avec Ollama ;
+- un stockage SQLite des chunks (source de vérité) ;
+- une recherche sémantique avec ChromaDB et `nomic-embed-text` ;
+- un graphe de connaissances (entités + relations extraites par le LLM) ;
+- trois modes de recherche : `vector`, `graph`, `hybrid` ;
 - des citations indiquant le fichier et la page utilisés ;
 - une mémoire conversationnelle SQLite ;
 - un reranking optionnel des résultats.
 
 ## Architecture
 
-```text
-Utilisateur
-    |
-    v
-Streamlit (frontend_streamlit.py)
-    |
-    | HTTP POST /chat
-    v
-FastAPI (backend/api/)
-    |
-    v
-Pipeline RAG (backend/rag/)
-    |
-    +--> Recherche vectorielle dans ChromaDB
-    +--> Mémoire conversationnelle dans conversations.db
-    +--> Prompt avec contexte documentaire
-    +--> Ollama / llama3.1
-    |
-    v
-Réponse + sources + latence
-```
-
-### Pipeline documentaire
+Le backend est organisé en cinq couches. Chaque couche n'utilise que les
+couches situées en dessous d'elle.
 
 ```text
-PDF / TXT / MD / DOCX
-        |
-        v
-Chargement (backend/ingestion/loaders.py)
-        |
-        v
-Découpage en chunks
-        |
-        v
-Embeddings nomic-embed-text
-        |
-        v
-Index vectoriel ChromaDB
+            PDF / TXT / MD / DOCX  (data/pdfs/)
+                         |
+                         v
+ 1. INGESTION        backend/ingestion/
+    chargement -> découpage en chunks -> chunk_id stable
+                         |
+                         v
+ 2. STOCKAGE         backend/storage/
+    documents.db  : texte + métadonnées de chaque chunk (source de vérité)
+    conversations.db : messages et résumés des sessions
+                         |
+           +-------------+-------------+
+           v                           v
+ 3a. VECTEURS                   3b. GRAPHE           backend/indexing/
+    embeddings nomic-embed-text    entités + relations extraites par le LLM
+    -> ChromaDB (chroma_db/)       -> NetworkX (graph_db/graph.json)
+           |                           |
+           +-------------+-------------+
+                         v
+ 4. RAG & REQUÊTES   backend/rag/
+    retrieval (vector | graph | hybrid) -> rerank -> contexte -> citations
+                         |
+                         v
+ 5. LLM              backend/llm/
+    client Ollama (llama3.1), prompts, résumé de conversation
+                         |
+                         v
+ API FastAPI (backend/api/)  <--HTTP-->  Streamlit (frontend_streamlit.py)
 ```
+
+### Vecteurs ou graphe ?
+
+| Mode | Comment ça marche | Bien pour |
+|---|---|---|
+| `vector` | Les chunks les plus proches de la question (similarité d'embeddings). | Questions formulées comme le texte, définitions, passages précis. |
+| `graph` | Les entités de la question sont retrouvées dans le graphe ; on suit leurs relations (1 saut) et on récupère les chunks liés + les faits `A —[relation]→ B`. | Questions sur les liens entre concepts (« quel rapport entre X et Y ? »). |
+| `hybrid` | Les deux résultats fusionnés ; les faits du graphe sont ajoutés au contexte. | Usage général, meilleure couverture. |
+
+Les nœuds et arêtes du graphe gardent les `chunk_id` d'où ils proviennent :
+une réponse en mode graphe cite donc les mêmes sources qu'en mode vecteur.
 
 ## Structure du projet
 
 ```text
 rag-chatbot/
 ├── backend/
+│   ├── config.py               # Configuration (lit le fichier .env)
+│   ├── ingestion/              # 1. Ingestion
+│   │   ├── loaders.py          #    Chargement PDF / TXT / MD / DOCX
+│   │   ├── chunking.py         #    Découpage + chunk_id
+│   │   └── pipeline.py         #    Pipeline complet (CLI + /ingest)
+│   ├── storage/                # 2. Stockage
+│   │   ├── document_store.py   #    Chunks dans SQLite (documents.db)
+│   │   └── conversation_store.py  # Mémoire des conversations
+│   ├── indexing/               # 3. Représentations
+│   │   ├── vector_index.py     #    ChromaDB
+│   │   └── graph_index.py      #    Graphe de connaissances NetworkX
+│   ├── rag/                    # 4. RAG & requêtes
+│   │   ├── retrieval.py        #    Modes vector / graph / hybrid
+│   │   ├── reranker.py         #    Classement optionnel par LLM
+│   │   ├── citations.py        #    Formatage des sources
+│   │   └── pipeline.py         #    Orchestration de la réponse
+│   ├── llm/                    # 5. LLM
+│   │   ├── client.py           #    Accès Ollama (chat + embeddings)
+│   │   ├── prompts.py          #    Tous les prompts
+│   │   └── summarizer.py       #    Résumé de l'historique
 │   ├── api/
-│   │   ├── main.py          # Création de l'application FastAPI
-│   │   ├── routes.py        # Routes /chat, /health et debug
-│   │   └── sources.py       # Accès aux chunks cités
-│   ├── app/
-│   │   └── config.py        # Configuration de l'application
-│   ├── ingestion/
-│   │   ├── loaders.py       # Chargement des documents
-│   │   ├── chunking.py      # Découpage et identifiants des chunks
-│   │   └── index.py         # Création et chargement de ChromaDB
-│   ├── rag/
-│   │   ├── retriever.py     # Recherche vectorielle
-│   │   ├── reranker.py      # Classement optionnel par LLM
-│   │   ├── generate.py      # Orchestration de la réponse RAG
-│   │   ├── prompts.py       # Prompts de génération
-│   │   ├── citations.py     # Formatage des sources
-│   │   ├── memory.py        # Mémoire des conversations
-│   │   └── summarizer.py    # Résumé de l'historique
-│   ├── requirements.txt
-│   └── Dockerfile
+│   │   ├── main.py             # Application FastAPI
+│   │   ├── routes.py           # /chat, /ingest, /index/status, /graph, /debug
+│   │   └── sources.py          # /sources/{chunk_id}
+│   └── requirements.txt
 ├── data/
-│   └── pdfs/                # Documents locaux à indexer
-├── frontend_streamlit.py    # Interface web
-├── ingest.py                # Ancien script d'ingestion PDF simple
-├── app.py                   # Prototype Streamlit monolithique
-├── .env.example             # Exemple de configuration
+│   └── pdfs/                   # Documents locaux à indexer
+├── colab/
+│   └── ollama_colab.ipynb      # Ollama sur GPU Colab (optionnel)
+├── frontend_streamlit.py       # Interface web
+├── .env.example                # Exemple de configuration
 └── .gitignore
 ```
 
@@ -135,70 +148,55 @@ ollama pull llama3.1
 ollama pull nomic-embed-text
 ```
 
-Vérifier qu'Ollama fonctionne :
-
-```powershell
-ollama list
-```
-
 ## Ajouter les documents
 
-Placer les documents à traiter dans :
-
-```text
-data/pdfs/
-```
-
-Formats supportés par le pipeline backend :
-
-- `.pdf`
-- `.txt`
-- `.md`
-- `.docx`
+Placer les documents à traiter dans `data/pdfs/`. Formats supportés : `.pdf`,
+`.txt`, `.md`, `.docx`.
 
 Les documents peuvent contenir des informations privées. Ils ne doivent pas
 être publiés sur GitHub sans autorisation.
 
-## Construire l'index vectoriel
+## Ingestion
 
-L'index ChromaDB doit être créé avant le démarrage du chatbot. La logique
-principale se trouve dans `backend.ingestion.index.rebuild_index`.
+L'ingestion charge les documents, les découpe, enregistre les chunks dans
+`documents.db`, puis construit les représentations.
 
-Depuis un terminal Python à la racine du projet :
+Vecteurs seulement (rapide) :
 
 ```powershell
-python -c "from backend.ingestion.index import rebuild_index; rebuild_index(reset=True)"
+python -m backend.ingestion.pipeline --reset
 ```
 
-Cette commande :
+Vecteurs + graphe de connaissances :
 
-1. charge les documents de `data/pdfs` ;
-2. les découpe en chunks ;
-3. calcule leurs embeddings ;
-4. crée ou remplace le dossier `chroma_db`.
+```powershell
+python -m backend.ingestion.pipeline --reset --graph
+```
+
+La construction du graphe fait **un appel au LLM par chunk** : elle est
+nettement plus lente que la vectorisation (plusieurs minutes pour un cours).
+
+Options :
+
+| Option | Effet |
+|---|---|
+| `--reset` | Efface le stockage et les index avant de reconstruire. Sans cette option, les nouveaux chunks sont ajoutés. |
+| `--graph` | Construit aussi le graphe. |
+| `--no-vectors` | Ne reconstruit pas ChromaDB (utile pour ajouter le graphe à un index existant). |
+| `--data-dir` | Autre dossier de documents. |
+
+L'ingestion peut aussi être lancée depuis l'API avec `POST /ingest`.
 
 ## Démarrer l'application
 
 ### 1. Démarrer l'API FastAPI
-
-Dans un premier terminal :
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 uvicorn backend.api.main:app --reload --port 8000
 ```
 
-API :
-
-```text
-http://127.0.0.1:8000
-```
-
-Documentation interactive :
-
-```text
-http://127.0.0.1:8000/docs
-```
+Documentation interactive : <http://127.0.0.1:8000/docs>
 
 ### 2. Démarrer Streamlit
 
@@ -209,27 +207,21 @@ Dans un deuxième terminal :
 streamlit run frontend_streamlit.py
 ```
 
-Interface :
-
-```text
-http://localhost:8501
-```
+Interface : <http://localhost:8501>. Le mode de recherche (vecteurs, graphe,
+hybride) se choisit dans la barre latérale.
 
 ## API
 
-### Vérifier l'état de l'API
-
-```http
-GET /health
-```
-
-Réponse :
-
-```json
-{
-  "status": "ok"
-}
-```
+| Route | Rôle |
+|---|---|
+| `GET /health` | État de l'API |
+| `POST /chat` | Poser une question |
+| `POST /chat/stream` | Poser une question, réponse mot par mot (NDJSON) |
+| `POST /ingest` | Lancer l'ingestion |
+| `GET /index/status` | Nombre de chunks stockés, de vecteurs, de nœuds et d'arêtes du graphe |
+| `GET /graph/query?q=...` | Entités reconnues, relations voisines et chunks liés |
+| `GET /debug/retrieve?q=...&mode=hybrid` | Résultats de la recherche, sans génération |
+| `GET /sources/{chunk_id}` | Texte complet d'un chunk cité |
 
 ### Poser une question
 
@@ -238,14 +230,16 @@ POST /chat
 Content-Type: application/json
 ```
 
-Requête :
-
 ```json
 {
-  "message": "Explique le roll-up en OLAP",
-  "session_id": null
+  "message": "Quel est le lien entre le roll-up et le cube OLAP ?",
+  "session_id": null,
+  "mode": "hybrid"
 }
 ```
+
+`mode` est facultatif (`vector`, `graph` ou `hybrid`) ; par défaut,
+`RETRIEVAL_MODE` du fichier `.env` est utilisé.
 
 Réponse :
 
@@ -253,6 +247,7 @@ Réponse :
 {
   "session_id": "a8c3e5d2-0000-0000-0000-000000000000",
   "answer": "Le roll-up permet de ...",
+  "mode": "hybrid",
   "sources": [
     {
       "source": "cours.pdf",
@@ -261,67 +256,117 @@ Réponse :
       "snippet": "Le roll-up permet de ..."
     }
   ],
+  "entities": ["roll-up", "cube OLAP"],
+  "facts": ["roll-up —[agrège les données de]→ cube OLAP"],
   "latency_ms": 1250
 }
 ```
 
-Autres routes utiles :
+### Lancer l'ingestion
 
-```text
-GET  /index/status
-GET  /debug/retrieve?q=roll-up&k=5
-POST /debug/retrieve
-GET  /sources/{chunk_id}
+```json
+POST /ingest
+{ "reset": true, "vectors": true, "graph": false }
 ```
 
 ## Configuration
 
-La configuration locale se trouve dans `.env`. Le fichier `.env` ne doit pas
-être commité. Utiliser `.env.example` comme modèle.
+La configuration locale se trouve dans `.env` (ne pas le commiter ; utiliser
+`.env.example` comme modèle). Toutes les variables sont facultatives.
 
-| Variable | Description | Exemple |
+| Variable | Description | Défaut |
 |---|---|---|
-| `CHAT_MODEL` | Modèle utilisé pour générer les réponses | `llama3.1` |
-| `EMBEDDING_MODEL` | Modèle utilisé pour les embeddings | `nomic-embed-text` |
 | `DATA_DIR` | Dossier des documents | `data/pdfs` |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | Taille et chevauchement des chunks | `800` / `150` |
+| `DOCUMENTS_DB` | Base SQLite des chunks | `documents.db` |
+| `CONVERSATIONS_DB` | Base SQLite des conversations | `conversations.db` |
 | `CHROMA_DIR` | Dossier de l'index vectoriel | `chroma_db` |
+| `GRAPH_PATH` | Fichier du graphe | `graph_db/graph.json` |
+| `RETRIEVAL_MODE` | Mode par défaut : `vector`, `graph`, `hybrid` | `vector` |
 | `RETRIEVAL_K` | Nombre de candidats récupérés | `12` |
 | `FINAL_K` | Nombre de chunks transmis au modèle | `4` |
-| `CHUNK_SIZE` | Taille des chunks | `800` |
-| `CHUNK_OVERLAP` | Chevauchement entre chunks | `150` |
+| `RERANK_ENABLED` | Reranking par le LLM | `false` |
+| `GRAPH_MAX_FACTS` | Nombre max de relations ajoutées au contexte | `12` |
+| `OLLAMA_BASE_URL` | Adresse d'Ollama (locale, ou URL du tunnel Colab) | `http://127.0.0.1:11434` |
+| `CHAT_MODEL` | Modèle de génération | `llama3.1` |
+| `EMBEDDING_MODEL` | Modèle d'embeddings | `nomic-embed-text` |
+| `LLM_TEMPERATURE` | Température de génération | `0.2` |
+| `MAX_ANSWER_TOKENS` | Longueur max d'une réponse (tokens) | `512` |
+| `LLM_CONTEXT_TOKENS` | Taille de contexte du modèle | `4096` |
+| `LLM_KEEP_ALIVE` | Secondes pendant lesquelles Ollama garde le modèle en mémoire | `1800` |
+| `SUMMARY_EVERY` | Résumé de conversation tous les N échanges (`0` = jamais) | `4` |
+| `MEMORY_MESSAGES` | Nombre de messages récents envoyés au modèle | `4` |
+
+## Rendre les réponses plus rapides
+
+Sans carte graphique, Ollama tourne sur le processeur : le temps se partage
+entre la **lecture du contexte** (les chunks envoyés au modèle) et
+l'**écriture de la réponse**. Ce qui est déjà en place :
+
+- un seul appel au LLM pendant que l'utilisateur attend (le résumé de la
+  conversation est fait en arrière-plan, tous les `SUMMARY_EVERY` échanges) ;
+- la réponse s'affiche mot par mot (`POST /chat/stream`) ;
+- les modèles sont préchargés au démarrage de l'API et restent en mémoire
+  (`LLM_KEEP_ALIVE`) ;
+- en mode `hybrid`, la recherche dans le graphe n'appelle pas le LLM.
+
+Réglages dans `.env`, du plus efficace au moins efficace :
+
+| Réglage | Effet |
+|---|---|
+| `CHAT_MODEL=llama3.2` | Environ 2,5 fois plus rapide que `llama3.1`, réponses un peu moins précises. |
+| `FINAL_K=3` | Moins de chunks à lire pour le modèle. |
+| `CHUNK_SIZE=500` | Chunks plus courts (relancer l'ingestion). |
+| `MAX_ANSWER_TOKENS=300` | Réponses plus courtes. |
+| `GRAPH_MAX_FACTS=6` | Moins de faits du graphe dans le contexte. |
+| `RERANK_ENABLED=false` | Le reranking ajoute un appel complet au LLM. |
+
+La solution la plus efficace reste une carte graphique : Ollama l'utilise
+automatiquement, et les réponses prennent alors quelques secondes.
+
+### Utiliser le GPU gratuit de Google Colab
+
+Si votre PC n'a pas de carte graphique, Ollama peut tourner sur Colab pendant
+que le reste du projet reste sur votre PC :
+
+```text
+Votre PC (API, Streamlit, ChromaDB, graphe)  --HTTPS-->  Colab (Ollama sur GPU T4)
+```
+
+1. Ouvrir `colab/ollama_colab.ipynb` dans <https://colab.research.google.com>
+   (*Fichier → Importer un notebook*).
+2. Choisir un GPU : *Exécution → Modifier le type d'exécution → GPU T4*.
+3. Exécuter toutes les cellules. La cellule 5 affiche une URL
+   `https://....trycloudflare.com`.
+4. Dans `.env` : `OLLAMA_BASE_URL=https://....trycloudflare.com`, puis
+   redémarrer uvicorn.
+
+Limites : la session Colab gratuite s'arrête après une période d'inactivité ou
+au bout de quelques heures, l'URL change à chaque session, et l'URL n'a pas de
+mot de passe (ne pas la partager). Les extraits de documents transitent par
+Colab et Cloudflare.
 
 ## Mémoire conversationnelle
 
 Chaque conversation possède un `session_id`. Les messages et les résumés sont
-stockés localement dans `conversations.db`.
-
-Cette base est ignorée par Git, car elle peut contenir des questions et des
-réponses privées.
+stockés localement dans `conversations.db`, ignorée par Git car elle peut
+contenir des questions et des réponses privées.
 
 ## Reranking
 
-Le système peut récupérer plusieurs chunks, puis demander à un LLM de choisir
-les plus pertinents. Cette fonctionnalité est contrôlée par :
-
-```python
-RERANK_ENABLED = False
-```
-
-Le reranking peut améliorer la pertinence, mais augmente la latence et le
-nombre d'appels au modèle.
+Le système peut récupérer `RETRIEVAL_K` chunks, puis demander au LLM de choisir
+les `FINAL_K` plus pertinents (`RERANK_ENABLED=true`). Cela peut améliorer la
+pertinence, mais augmente la latence.
 
 ## Données exclues de Git
-
-Les éléments suivants sont volontairement ignorés :
 
 ```text
 .env
 .venv/
 __pycache__/
-*.pyc
 chroma_db/
+graph_db/
 *.db
-*.sqlite3
 data/pdfs/*
 ```
 
@@ -330,32 +375,29 @@ des dépendances propres à une machine.
 
 ## Dépannage
 
-### `Index introuvable`
+### `Index vectoriel introuvable` ou `Graphe introuvable`
 
-Construire l'index :
+Lancer l'ingestion (avec `--graph` pour le mode graphe) :
 
 ```powershell
-python -c "from backend.ingestion.index import rebuild_index; rebuild_index(reset=True)"
+python -m backend.ingestion.pipeline --reset --graph
 ```
+
+### Le mode graphe ne trouve rien
+
+Le graphe ne répond que si la question contient des entités présentes dans le
+graphe. Vérifier ce qui est reconnu avec `GET /graph/query?q=...`, ou utiliser
+le mode `hybrid`.
 
 ### Modèle Ollama introuvable
 
-Vérifier les modèles installés :
-
 ```powershell
 ollama list
-```
-
-Puis installer les modèles nécessaires :
-
-```powershell
 ollama pull llama3.1
 ollama pull nomic-embed-text
 ```
 
 ### L'interface ne peut pas contacter l'API
-
-Vérifier que FastAPI est démarré sur le port `8000` :
 
 ```powershell
 Invoke-WebRequest http://127.0.0.1:8000/health
@@ -363,13 +405,11 @@ Invoke-WebRequest http://127.0.0.1:8000/health
 
 ## Améliorations possibles
 
-- charger réellement toutes les variables `.env` dans `config.py` ;
-- conserver une seule implémentation de la mémoire SQLite ;
+- remplacer NetworkX par Neo4j pour de gros volumes et des requêtes Cypher ;
+- fusionner les entités synonymes du graphe (ex. « OLAP » et « cube OLAP ») ;
+- parcourir le graphe sur plusieurs sauts ;
 - ajouter des tests unitaires et des tests d'évaluation RAG ;
 - ajouter une authentification à l'API ;
-- remplacer SQLite par PostgreSQL en production ;
-- ajouter un système de logs structuré ;
-- ajouter une validation automatique des citations ;
 - conteneuriser l'API et l'interface ;
 - ajouter une pipeline CI pour les tests et le linting.
 
