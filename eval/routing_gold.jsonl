@@ -1,0 +1,18 @@
+{"id": "r01", "question": "Quelle est la différence entre Slice et Dice ?", "route": "graph", "note": "comparaison de deux opérations"}
+{"id": "r02", "question": "Qui a écrit le cours sur le data warehouse ?", "route": "graph", "note": "relation auteur_de"}
+{"id": "r03", "question": "Le roll-up est-il lié au drill-down ?", "route": "graph", "note": "lien entre deux opérations"}
+{"id": "r04", "question": "Quel est le lien entre le roll-up et le drill-down ?", "route": "graph", "note": "relation inverse_de"}
+{"id": "r05", "question": "Quels sont les types d'opérations OLAP ?", "route": "graph", "note": "types de"}
+{"id": "r06", "question": "Quelle est la relation entre Slice et Dice ?", "route": "graph", "note": "relation"}
+{"id": "r07", "question": "Qu'est-ce que le Slice ?", "route": "hybrid", "note": "définition"}
+{"id": "r08", "question": "C'est quoi un cube OLAP ?", "route": "hybrid", "note": "définition"}
+{"id": "r09", "question": "Comment fonctionne le drill-down ?", "route": "hybrid", "note": "explication"}
+{"id": "r10", "question": "Que fait l'opération Roll-up en OLAP ?", "route": "hybrid", "note": "que fait = définition"}
+{"id": "r11", "question": "Explique le principe du pivot.", "route": "hybrid", "note": "explication"}
+{"id": "r12", "question": "Comment écrire un pivot en SQL sous PostgreSQL ?", "route": "hybrid", "note": "syntaxe SQL"}
+{"id": "r13", "question": "Que signifie la ligne où l'année vaut NULL dans un résultat ROLLUP ?", "route": "hybrid", "note": "mot-clé SQL exact"}
+{"id": "r14", "question": "Quelle est la note éliminatoire à l'examen final du module ?", "route": "hybrid", "note": "fait précis, défaut"}
+{"id": "r15", "question": "Quelle hiérarchie temporelle illustre le roll-up dans le cours ?", "route": "hybrid", "note": "fait précis, défaut"}
+{"id": "r16", "question": "Quand se réunit le jury du module ?", "route": "hybrid", "note": "date, défaut"}
+{"id": "r17", "question": "Comment utiliser CASE WHEN pour faire un pivot ?", "route": "hybrid", "note": "terme exact"}
+{"id": "r18", "question": "Comment analyser les ventes d'une seule année dans le cube ?", "route": "hybrid", "note": "défaut"}

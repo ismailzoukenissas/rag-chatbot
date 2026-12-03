@@ -15,5 +15,9 @@ networkx==3.6.1
 
 pymupdf==1.24.10
 docx2txt==0.8
+pillow>=10
+
+# Audio / vidéo (transcription Whisper locale, décodage via PyAV, sans ffmpeg)
+faster-whisper>=1.0
 
 python-dotenv==1.0.1

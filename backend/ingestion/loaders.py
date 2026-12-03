@@ -8,8 +8,14 @@ from langchain_community.document_loaders import (
     Docx2txtLoader,
 )
 
+from backend.config import settings
+from backend.ingestion.figures import docx_visual_documents, pdf_visual_documents
+from backend.ingestion.manifest import doc_metadata
+from backend.ingestion.media import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, media_documents
 
-SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx"}
+
+TEXT_EXTENSIONS = {".pdf", ".txt", ".md", ".docx"}
+SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
 
 
 def load_single_file(file_path: str) -> List[Document]:
@@ -27,15 +33,26 @@ def load_single_file(file_path: str) -> List[Document]:
     elif ext == ".docx":
         loader = Docx2txtLoader(file_path)
 
+    elif ext in AUDIO_EXTENSIONS | VIDEO_EXTENSIONS:
+        loader = None  # transcription Whisper (+ images de la vidéo si VISION_ENABLED)
+
     else:
         raise ValueError(f"Extension non supportée: {ext}")
 
-    docs = loader.load()
+    docs = loader.load() if loader else media_documents(file_path)
 
-    # Ajout de métadonnées propres
+    # Multimodal : images des PDF/DOCX décrites par un modèle de vision (désactivé par défaut)
+    if settings.VISION_ENABLED and ext == ".pdf":
+        docs += pdf_visual_documents(file_path)
+    elif settings.VISION_ENABLED and ext == ".docx":
+        docs += docx_visual_documents(file_path)
+
+    # Ajout de métadonnées propres (+ role/topic/reviewed lus dans data/manifest.csv)
+    access = doc_metadata(os.path.basename(file_path))
     for d in docs:
         d.metadata["source"] = os.path.basename(file_path)
         d.metadata["file_type"] = ext.replace(".", "")
+        d.metadata.update(access)
 
     return docs
 

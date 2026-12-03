@@ -30,6 +30,8 @@ graph_db/
 data/pdfs/*
 data/uploads/
 data/processed/
+data/figure_cache.json
+data/transcript_cache.json
 
 # Logs and local runtime files
 *.log

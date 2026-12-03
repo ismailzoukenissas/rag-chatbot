@@ -1,0 +1,3 @@
+Document mis en quarantaine (injection de prompt suspectée)
+
+- fichier illisible : « Error loading data\inbox\piege.txt »

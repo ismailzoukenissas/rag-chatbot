@@ -15,13 +15,14 @@ def _make_chunk_id(source: str, page: int, content: str) -> str:
     return hashlib.sha1(raw).hexdigest()[:16]
 
 
-def split_documents(docs: List[Document]) -> List[Document]:
+def split_documents(docs: List[Document], chunk_size: int | None = None, chunk_overlap: int | None = None) -> List[Document]:
     """
     Découpe des documents en chunks et ajoute chunk_id + chunk_index.
+    chunk_size / chunk_overlap : par défaut ceux du .env (paramètres utilisés par eval/retrieval_eval.py).
     """
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=settings.CHUNK_SIZE,
-        chunk_overlap=settings.CHUNK_OVERLAP,
+        chunk_size=chunk_size or settings.CHUNK_SIZE,
+        chunk_overlap=settings.CHUNK_OVERLAP if chunk_overlap is None else chunk_overlap,
         separators=["\n\n", "\n", " ", ""],
     )
 

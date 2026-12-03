@@ -82,6 +82,55 @@ def all_chunks() -> List[Document]:
     return [_row_to_document(r) for r in rows]
 
 
+def chunk_ids_for_roles(doc_roles: Iterable[str]) -> set:
+    """chunk_ids dont le document a un rôle autorisé (chunk sans rôle = interdit)."""
+    allowed = set(doc_roles)
+    with _connect() as con:
+        rows = con.execute("SELECT chunk_id, metadata FROM chunks").fetchall()
+    return {cid for cid, meta in rows if json.loads(meta).get("role") in allowed}
+
+
+def update_metadata(updates: Dict[str, dict]) -> int:
+    """Fusionne des métadonnées dans les chunks existants : {chunk_id: {clé: valeur}}."""
+    with _connect() as con:
+        rows = con.execute("SELECT chunk_id, metadata FROM chunks").fetchall()
+        changed = []
+        for cid, meta in rows:
+            if cid in updates:
+                m = json.loads(meta)
+                m.update(updates[cid])
+                changed.append((json.dumps(m, ensure_ascii=False, default=str), cid))
+        con.executemany("UPDATE chunks SET metadata = ? WHERE chunk_id = ?", changed)
+    return len(changed)
+
+
+def chunk_ids_by_source() -> Dict[str, set]:
+    """{source: {chunk_id, ...}} pour tous les documents stockés."""
+    out: Dict[str, set] = {}
+    with _connect() as con:
+        for cid, src in con.execute("SELECT chunk_id, source FROM chunks"):
+            out.setdefault(src, set()).add(cid)
+    return out
+
+
+def source_metadata() -> Dict[str, dict]:
+    """{source: métadonnées du document (role, topic, reviewed)} d'après son premier chunk."""
+    out: Dict[str, dict] = {}
+    with _connect() as con:
+        for src, meta in con.execute("SELECT source, metadata FROM chunks ORDER BY chunk_index"):
+            out.setdefault(src, json.loads(meta))
+    return out
+
+
+def delete_chunks(chunk_ids: Iterable[str]) -> int:
+    ids = list(chunk_ids)
+    if not ids:
+        return 0
+    with _connect() as con:
+        con.executemany("DELETE FROM chunks WHERE chunk_id = ?", [(c,) for c in ids])
+    return len(ids)
+
+
 def stats() -> Dict[str, int]:
     with _connect() as con:
         chunks, sources = con.execute(
